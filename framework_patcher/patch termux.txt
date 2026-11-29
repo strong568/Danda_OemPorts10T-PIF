@@ -1,0 +1,13 @@
+
+pkg update && pkg install openjdk-17 zip unzip findutils aapt -y
+
+cp -r /sdcard/Download/Danda_OemPorts10T-PIF-main/framework_patcher ~/
+cd ~/framework_patcher
+
+bash patchframework.sh
+
+cp ~/framework_patcher/framework.jar /sdcard/Download/framework_patched.jar
+
+kết hợp ROM https://github.com/strong568/Danda_OemPorts10T-PIF/tree/main/ROM
+làm thành module , 
+
