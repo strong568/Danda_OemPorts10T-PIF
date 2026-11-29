@@ -1,0 +1,41 @@
+name: Upstream Sync
+
+on:
+  schedule:
+    # Chạy tự động vào 00:00 UTC (07:00 sáng giờ Việt Nam) mỗi Chủ Nhật hàng tuần
+    - cron: '0 0 * * 0'
+  workflow_dispatch: # Cho phép bấm "Run workflow" thủ công trong tab Actions
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync with upstream Danda420/OemPorts10T-PIF
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/Danda420/OemPorts10T-PIF.git
+          git fetch upstream
+
+          # Lấy tên nhánh mặc định của repo (thường là main)
+          DEFAULT_BRANCH=$(git symbolic-ref --short HEAD)
+          git checkout "$DEFAULT_BRANCH"
+
+          # Đồng bộ thẳng theo repo gốc (giữ nguyên các file workflow riêng của bạn nếu không xung đột)
+          git merge upstream/"$DEFAULT_BRANCH" --no-edit || {
+            echo "Phát hiện xung đột (conflict), tự động ưu tiên code từ upstream..."
+            git merge --abort
+            git reset --hard upstream/"$DEFAULT_BRANCH"
+          }
+
+          git push origin "$DEFAULT_BRANCH" --force-with-lease
+          
