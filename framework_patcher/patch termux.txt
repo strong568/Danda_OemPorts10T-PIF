@@ -10,5 +10,8 @@ cp ~/framework_patcher/framework.jar /sdcard/Download/framework_patched.jar
 
 kết hợp ROM https://github.com/strong568/Danda_OemPorts10T-PIF/tree/main/ROM
 module_framework_patch_danda420.zip
+
+https://github.com/strong568/Danda_OemPorts10T-PIF/blob/main/pif-update-actions/PIF.apk
+
 làm thành module , 
 
