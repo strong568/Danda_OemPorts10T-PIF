@@ -1,10 +1,10 @@
-name: Upstream Sync
+name: Upstream & PIF.apk Sync
 
 on:
   schedule:
     # Chạy tự động vào 00:00 UTC (07:00 sáng giờ Việt Nam) mỗi Chủ Nhật hàng tuần
     - cron: '0 0 * * 0'
-  workflow_dispatch: # Cho phép bấm "Run workflow" thủ công trong tab Actions
+  workflow_dispatch: # Cho phép bấm "Run workflow" thủ công bất cứ lúc nào
 
 permissions:
   contents: write
@@ -18,24 +18,48 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Sync with upstream Danda420/OemPorts10T-PIF
+      - name: Cấu hình Git bot
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      - name: Sync code từ Danda420/OemPorts10T-PIF
+        run: |
           git remote add upstream https://github.com/Danda420/OemPorts10T-PIF.git
           git fetch upstream
 
-          # Lấy tên nhánh mặc định của repo (thường là main)
           DEFAULT_BRANCH=$(git symbolic-ref --short HEAD)
           git checkout "$DEFAULT_BRANCH"
 
-          # Đồng bộ thẳng theo repo gốc (giữ nguyên các file workflow riêng của bạn nếu không xung đột)
-          git merge upstream/"$DEFAULT_BRANCH" --no-edit || {
-            echo "Phát hiện xung đột (conflict), tự động ưu tiên code từ upstream..."
+          # Trộn code từ upstream; nếu xung đột, ưu tiên code upstream nhưng vẫn giữ lại .github/workflows của bạn
+          if ! git merge upstream/"$DEFAULT_BRANCH" --no-edit; then
+            echo "Phát hiện xung đột, tự động reset theo upstream và khôi phục workflows..."
             git merge --abort
-            git reset --hard upstream/"$DEFAULT_BRANCH"
-          }
+            mkdir -p /tmp/workflows_backup
+            cp -r .github/workflows/* /tmp/workflows_backup/ 2>/dev/null || true
 
-          git push origin "$DEFAULT_BRANCH" --force-with-lease
+            git reset --hard upstream/"$DEFAULT_BRANCH"
+
+            mkdir -p .github/workflows
+            cp -r /tmp/workflows_backup/* .github/workflows/ 2>/dev/null || true
+            git add .github/workflows
+            git diff --staged --quiet || git commit -m "chore: restore custom workflows after upstream sync"
+          fi
+
+      - name: Tải PIF.apk mới nhất vào pif-update-actions
+        run: |
+          mkdir -p pif-update-actions
+          curl -fL "https://raw.githubusercontent.com/Danda420/pif-actions/main/PIF.apk" -o pif-update-actions/PIF.apk
+
+          git add pif-update-actions/PIF.apk
+          if git diff --staged --quiet; then
+            echo "PIF.apk không có thay đổi mới."
+          else
+            git commit -m "chore: update PIF.apk from Danda420/pif-actions"
+          fi
+
+      - name: Đẩy toàn bộ thay đổi lên GitHub
+        run: |
+          DEFAULT_BRANCH=$(git symbolic-ref --short HEAD)
+          git push origin "$DEFAULT_BRANCH"
           
