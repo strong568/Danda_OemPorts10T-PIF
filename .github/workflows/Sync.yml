@@ -1,4 +1,4 @@
-name: Upstream & PIF.apk Sync
+name: Upstream & PIF Assets Sync
 
 on:
   schedule:
@@ -46,16 +46,17 @@ jobs:
             git diff --staged --quiet || git commit -m "chore: restore custom workflows after upstream sync"
           fi
 
-      - name: Tải PIF.apk mới nhất vào pif-update-actions
+      - name: Tải PIF.apk và pif.json mới nhất vào pif-update-actions
         run: |
           mkdir -p pif-update-actions
           curl -fL "https://raw.githubusercontent.com/Danda420/pif-actions/main/PIF.apk" -o pif-update-actions/PIF.apk
+          curl -fL "https://raw.githubusercontent.com/Danda420/pif-actions/main/pif.json" -o pif-update-actions/pif.json
 
-          git add pif-update-actions/PIF.apk
+          git add pif-update-actions/PIF.apk pif-update-actions/pif.json
           if git diff --staged --quiet; then
-            echo "PIF.apk không có thay đổi mới."
+            echo "PIF.apk và pif.json không có thay đổi mới."
           else
-            git commit -m "chore: update PIF.apk from Danda420/pif-actions"
+            git commit -m "chore: update PIF.apk and pif.json from Danda420/pif-actions"
           fi
 
       - name: Đẩy toàn bộ thay đổi lên GitHub
