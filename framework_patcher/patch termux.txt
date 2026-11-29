@@ -1,4 +1,11 @@
+https://github.com/strong568/Danda_OemPorts10T-PIF
+download zip code
 
+giải nén
+
+copy file framework.jar vào sdcard/Download/Danda_OemPorts10T-PIF-main/framework_patcher
+
+termux
 pkg update && pkg install openjdk-17 zip unzip findutils aapt -y
 
 cp -r /sdcard/Download/Danda_OemPorts10T-PIF-main/framework_patcher ~/
