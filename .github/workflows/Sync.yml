@@ -46,17 +46,22 @@ jobs:
             git diff --staged --quiet || git commit -m "chore: restore custom workflows after upstream sync"
           fi
 
-      - name: Tải PIF.apk và pif.json mới nhất vào pif-update-actions
+      - name: Đồng bộ toàn bộ file và thư mục từ Danda420/pif-actions
         run: |
-          mkdir -p pif-update-actions
-          curl -fL "https://raw.githubusercontent.com/Danda420/pif-actions/main/PIF.apk" -o pif-update-actions/PIF.apk
-          curl -fL "https://raw.githubusercontent.com/Danda420/pif-actions/main/pif.json" -o pif-update-actions/pif.json
+          rm -rf /tmp/pif-actions
+          git clone --depth 1 https://github.com/Danda420/pif-actions.git /tmp/pif-actions
+          rm -rf /tmp/pif-actions/.git
 
-          git add pif-update-actions/PIF.apk pif-update-actions/pif.json
+          rm -rf pif-update-actions
+          mkdir -p pif-update-actions
+          cp -a /tmp/pif-actions/. pif-update-actions/
+          rm -rf /tmp/pif-actions
+
+          git add -A pif-update-actions
           if git diff --staged --quiet; then
-            echo "PIF.apk và pif.json không có thay đổi mới."
+            echo "Danda420/pif-actions không có thay đổi mới."
           else
-            git commit -m "chore: update PIF.apk and pif.json from Danda420/pif-actions"
+            git commit -m "chore: sync all files from Danda420/pif-actions"
           fi
 
       - name: Đẩy toàn bộ thay đổi lên GitHub
