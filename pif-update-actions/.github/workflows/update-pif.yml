@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       device:
-        description: 'Target Pixel DEVICE codename (default: bluejay)'
+        description: 'Target Pixel DEVICE codename (default: felix)'
         required: false
-        default: 'bluejay'
+        default: 'felix'
         type: string
 
 permissions:
@@ -40,7 +40,7 @@ jobs:
       - name: Build updated PIF.apk & JSON
         run: |
           chmod +x ./update_pif-fp
-          ./update_pif-fp "${{ github.event.inputs.device || 'bluejay' }}"
+          ./update_pif-fp "${{ github.event.inputs.device || 'felix' }}"
 
       - name: Commit and push changes
         run: |
