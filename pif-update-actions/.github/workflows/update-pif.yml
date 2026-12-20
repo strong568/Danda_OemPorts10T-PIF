@@ -6,9 +6,19 @@ on:
   workflow_dispatch:
     inputs:
       device:
-        description: 'Target Pixel DEVICE codename (default: felix)'
+        description: 'Target Pixel DEVICE codename (default: cubs)'
         required: false
-        default: 'felix'
+        default: 'cubs'
+        type: string
+      channel:
+        description: 'Build channel: canary | beta | any | track/id substring (e.g. beta5.1)'
+        required: false
+        default: 'beta'
+        type: string
+      patch:
+        description: 'Optional security patch override (YYYY-MM-DD)'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -27,7 +37,7 @@ jobs:
       - name: Install apktool & xmllint
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libxml2-utils wget curl
+          sudo apt-get install -y -qq libxml2-utils wget curl jq
 
           APKTOOL_VER="2.10.0"
           sudo wget -q "https://raw.githubusercontent.com/iBotPeaches/Apktool/master/scripts/linux/apktool" -O /usr/local/bin/apktool
@@ -38,9 +48,15 @@ jobs:
           echo "$BUILD_TOOLS_DIR" >> $GITHUB_PATH
 
       - name: Build updated PIF.apk & JSON
+        env:
+          DEVICE: ${{ github.event.inputs.device || 'cubs' }}
+          CHANNEL: ${{ github.event.inputs.channel || 'canary' }}
+          PATCH: ${{ github.event.inputs.patch }}
         run: |
           chmod +x ./update_pif-fp
-          ./update_pif-fp "${{ github.event.inputs.device || 'felix' }}"
+          args=(--device "$DEVICE" --channel "$CHANNEL")
+          [ -n "$PATCH" ] && args+=(--patch "$PATCH")
+          ./update_pif-fp "${args[@]}"
 
       - name: Commit and push changes
         run: |

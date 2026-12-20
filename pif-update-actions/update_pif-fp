@@ -1,7 +1,45 @@
 #!/bin/bash
 set -e
 
-TARGET_DEVICE="${1:-bluejay}"
+TARGET_DEVICE=""
+CHANNEL="canary"
+PATCH_OVERRIDE=""
+LIST_ONLY=false
+DRY_RUN=false
+
+usage() {
+	cat <<'USAGE'
+Usage: update_pif-fp [options] [device]
+
+  -d, --device <codename>   Target Pixel codename (default: felix)
+  -c, --channel <name>      canary | beta | any | <track/id substring> (default: canary)
+  -p, --patch <YYYY-MM-DD>   Override the security patch level
+  -l, --list                List matching builds and exit
+  -n, --dry-run             Print the generated properties and exit
+  -h, --help                Show this help
+
+Examples:
+  update_pif-fp -d cubs -c beta
+  update_pif-fp -d felix -c canary
+  update_pif-fp -d cubs -c beta5.1
+USAGE
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-d|--device)  TARGET_DEVICE="$2"; shift 2 ;;
+		-c|--channel) CHANNEL="$2"; shift 2 ;;
+		-p|--patch)   PATCH_OVERRIDE="$2"; shift 2 ;;
+		-l|--list)    LIST_ONLY=true; shift ;;
+		-n|--dry-run) DRY_RUN=true; shift ;;
+		-h|--help|help) usage; exit 0 ;;
+		--) shift; [ $# -gt 0 ] && TARGET_DEVICE="$1"; break ;;
+		-*) echo "Unknown option: $1"; usage; exit 1 ;;
+		*)  TARGET_DEVICE="$1"; shift ;;
+	esac
+done
+
+TARGET_DEVICE="${TARGET_DEVICE:-felix}"
 SPOOF_VENDING_SDK=false
 SPOOF_PROVIDER=false
 FIRST_API_LEVEL=32
@@ -160,24 +198,100 @@ API_KEY=$(grep -o '<body data-client-config=.*' PIXEL_FLASH_HTML | cut -d\; -f2 
 
 wget -q -O PIXEL_STATION_JSON --header "Referer: https://flash.android.com" --no-check-certificate "https://content-flashstation-pa.googleapis.com/v1/builds?product=$PRODUCT&key=$API_KEY"
 
-tac PIXEL_STATION_JSON | grep -m1 -A13 '"canary": true' > PIXEL_CANARY_JSON
-ID="$(grep 'releaseCandidateName' PIXEL_CANARY_JSON | cut -d\" -f4)"
-INCREMENTAL="$(grep 'buildId' PIXEL_CANARY_JSON | cut -d\" -f4)"
-RELEASE_NAME="$(grep 'releaseTrackVersionName' PIXEL_CANARY_JSON | cut -d\" -f4)"
+command -v jq >/dev/null 2>&1 || { echo "Error: jq is required to select builds."; exit 1; }
+
+BUILD_LIST="$(jq -r '.flashstationBuild[] | [.buildId, .releaseCandidateName, .previewMetadata.id, .previewMetadata.releaseTrackVersionName, .previewMetadata.releaseTrackName, (.previewMetadata.canary|tostring)] | @tsv' PIXEL_STATION_JSON)"
+
+MATCHES=""
+while IFS=$'\t' read -r b_id b_rc b_track_id b_track_ver b_track_name b_canary; do
+	[ -n "$b_id" ] || continue
+	case "$CHANNEL" in
+		canary) [ "$b_canary" = "true" ]  || continue ;;
+		beta)   [ "$b_canary" = "false" ] || continue ;;
+		any|latest) ;;
+		*) case "$b_track_id $b_track_ver $b_rc" in *"$CHANNEL"*) ;; *) continue ;; esac ;;
+	esac
+	printf -v b_rec '%s\t%s\t%s\t%s\t%s\t%s\n' "$b_id" "$b_rc" "$b_track_id" "$b_track_ver" "$b_track_name" "$b_canary"
+	MATCHES+="$b_rec"
+done <<< "$BUILD_LIST"
+
+if [ -z "$MATCHES" ]; then
+	echo "Error: no build matched channel '$CHANNEL' for $PRODUCT."
+	exit 1
+fi
+
+SORTED="$(printf '%s' "$MATCHES" | sort -t $'\t' -k1,1 -nr)"
+
+if [ "$LIST_ONLY" = true ]; then
+	printf '%-10s %-24s %-30s %-14s %s\n' BUILD_ID CANDIDATE TRACK_ID TRACK KIND
+	printf '%s' "$SORTED" | awk -F'\t' '{printf "%-10s %-24s %-30s %-14s %s\n", $1, $2, $3, $4, ($6=="true"?"canary":"beta")}'
+	exit 0
+fi
+
+BEST="$(printf '%s' "$SORTED" | head -n1)"
+INCREMENTAL="$(printf '%s' "$BEST" | cut -f1)"
+ID="$(printf '%s' "$BEST" | cut -f2)"
+TRACK_ID="$(printf '%s' "$BEST" | cut -f3)"
+TRACK_VERSION="$(printf '%s' "$BEST" | cut -f4)"
+TRACK_NAME="$(printf '%s' "$BEST" | cut -f5)"
+IS_CANARY="$(printf '%s' "$BEST" | cut -f6)"
 
 [ -z "$ID" ] && echo "Error: Failed to extract build info" && exit 1
+echo "Selected build: $ID ($INCREMENTAL) - $TRACK_VERSION"
 
-CANARY_ID_SHORT="$(grep '"id"' PIXEL_CANARY_JSON | sed -e 's;.*canary-\(.*\)".*;\1;' -e 's;^\(.\{4\}\);\1-;')"
+# Fingerprint version segment: canary builds use CANARY, release builds use the Android major version.
+if [ "$IS_CANARY" = "true" ]; then
+	REL_SEG="CANARY"
+else
+	REL_SEG="$(echo "$TRACK_NAME" | grep -oE 'Android [0-9]+' | grep -oE '[0-9]+' || true)"
+	[ -n "$REL_SEG" ] || REL_SEG="$(echo "$LATEST_BETA" | grep -oE '[0-9]+$' || true)"
+	[ -n "$REL_SEG" ] || REL_SEG=16
+fi
+
+echo "Crawling Pixel Update Bulletins for corresponding security patch level ..."
 wget -q -O PIXEL_SECBULL_HTML --no-check-certificate "https://source.android.com/docs/security/bulletin/pixel"
-SECURITY_PATCH="$(grep "<td>$CANARY_ID_SHORT" PIXEL_SECBULL_HTML | sed 's;.*<td>\(.*\)</td>;\1;' | head -n1)"
-[ -z "$SECURITY_PATCH" ] && SECURITY_PATCH="${CANARY_ID_SHORT}-05"
+BULL_DATES="$(grep -oE '<td>20[0-9]{2}-[0-9]{2}-[0-9]{2}' PIXEL_SECBULL_HTML | sed 's;<td>;;' | sort -ru)"
+
+if [ -n "$PATCH_OVERRIDE" ]; then
+	SECURITY_PATCH="$PATCH_OVERRIDE"
+elif [ "$IS_CANARY" = "true" ]; then
+	TRACK_MONTH="$(echo "$TRACK_ID" | sed -e 's;.*canary-;;' -e 's;^\(.\{4\}\);\1-;')"
+	SECURITY_PATCH="$(echo "$BULL_DATES" | grep "^$TRACK_MONTH" | head -n1)"
+	[ -n "$SECURITY_PATCH" ] || SECURITY_PATCH="${TRACK_MONTH}-05"
+else
+	BUILD_DATE="$(echo "$ID" | tr '.' '\n' | grep -E '^[0-9]{6}$' | head -n1)"
+	SECURITY_PATCH=""
+	if [ -n "$BUILD_DATE" ]; then
+		BUILD_DATE="20$BUILD_DATE"
+		while IFS= read -r dt; do
+			[ -n "$dt" ] || continue
+			cmp_dt="$(echo "$dt" | tr -d '-')"
+			if [ "$cmp_dt" -le "$BUILD_DATE" ]; then SECURITY_PATCH="$dt"; break; fi
+		done <<< "$BULL_DATES"
+	fi
+	[ -n "$SECURITY_PATCH" ] || SECURITY_PATCH="$(echo "$BULL_DATES" | head -n1)"
+fi
+[ -n "$SECURITY_PATCH" ] || { echo "Error: could not determine security patch level"; exit 1; }
+echo "$SECURITY_PATCH"
 
 BRAND="google"
 MANUFACTURER="Google"
 TYPE="user"
 TAGS="release-keys"
-RELEASE=$(echo "$RELEASE_NAME" | grep -oE '[0-9]+')
-FINGERPRINT="google/$PRODUCT/$DEVICE:CANARY/$ID/$INCREMENTAL:user/release-keys"
+RELEASE="$REL_SEG"
+FINGERPRINT="google/$PRODUCT/$DEVICE:$REL_SEG/$ID/$INCREMENTAL:user/release-keys"
+
+if [ "$DRY_RUN" = true ]; then
+	echo "MANUFACTURER=$MANUFACTURER"
+	echo "MODEL=$MODEL"
+	echo "FINGERPRINT=$FINGERPRINT"
+	echo "BRAND=$BRAND"
+	echo "PRODUCT=$PRODUCT"
+	echo "DEVICE=$DEVICE"
+	echo "SECURITY_PATCH=$SECURITY_PATCH"
+	echo "FIRST_API_LEVEL=$FIRST_API_LEVEL"
+	exit 0
+fi
 
 ########## KEYBOX & PIF APK ##########
 
@@ -337,6 +451,7 @@ BRAND             : $BRAND
 PRODUCT           : $PRODUCT
 DEVICE            : $DEVICE
 RELEASE           : $RELEASE
+TRACK             : $TRACK_VERSION ($TRACK_ID)
 ID                : $ID
 INCREMENTAL       : $INCREMENTAL
 TYPE              : $TYPE
